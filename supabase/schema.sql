@@ -1,6 +1,11 @@
 -- =============================================================================
 -- PlayPulse — full database schema
 -- Paste into the Supabase SQL editor to recreate the backend from scratch.
+--
+-- Out of date: the live project has had migrations applied since this file
+-- was written (privacy, reliability, rate limits, and removal of the
+-- fundraisers, donations and demo-board pieces below). Use
+-- `supabase db pull` for the current schema.
 -- =============================================================================
 
 -- ── Profiles ─────────────────────────────────────────────────────────────────
