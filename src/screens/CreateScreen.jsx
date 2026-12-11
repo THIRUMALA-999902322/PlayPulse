@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppData } from "../hooks/useAppData";
 import {
   GEAR_OPTIONS, MATCH_TYPES, PRIVACY_OPTIONS, RECURRENCE_OPTIONS, SKILL_LEVELS, SPORTS,
 } from "../lib/constants";
 import { youtubeEmbed } from "../lib/format";
+import { searchPlaces } from "../lib/places";
 import { tappable } from "../lib/a11y";
 import { theme } from "../styles/theme";
 
@@ -41,6 +42,35 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
   // Off by default: attaching coordinates silently would publish wherever the
   // organiser happened to be standing, which is often home rather than the venue.
   const [pinHere, setPinHere] = useState(false);
+  // A venue picked from search pins the match at the ground itself.
+  const [venue, setVenue] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const typedRef = useRef(false);
+
+  useEffect(() => {
+    if (!typedRef.current || venue || location.trim().length < 3) { setSuggestions([]); return undefined; }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        setSuggestions(await searchPlaces(location, userPos, ctrl.signal));
+      } catch {
+        if (!ctrl.signal.aborted) setSuggestions([]);
+      } finally {
+        if (!ctrl.signal.aborted) setSearching(false);
+      }
+    }, 350);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [location, venue, userPos]);
+
+  const pickVenue = (place) => {
+    typedRef.current = false;
+    setVenue(place);
+    setLocation(place.detail ? `${place.name}, ${place.detail.split(",")[0]}` : place.name);
+    setSuggestions([]);
+    setPinHere(false);
+  };
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -69,7 +99,7 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
   const handleSubmit = async () => {
     if (!validate()) { notify("Check the highlighted fields", "warning"); return; }
     setSaving(true);
-    const gps = pinHere ? await getGPS() : { lat: null, lng: null };
+    const gps = venue ? { lat: venue.lat, lng: venue.lng } : pinHere ? await getGPS() : { lat: null, lng: null };
     const result = await createMatch({
       sport, title, location,
       matchTime: new Date(`${date}T${time}`).toISOString(),
@@ -82,12 +112,24 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
     if (result?.ok) setCreated(result.match);
   };
 
+  const shareCreated = async () => {
+    const url = `${window.location.origin}${window.location.pathname}?match=${created.id}`;
+    try {
+      if (navigator.share) { await navigator.share({ title: created.title, text: `Join "${created.title}" at ${created.location}`, url }); return; }
+      await navigator.clipboard.writeText(url);
+      notify("Link copied");
+    } catch (err) {
+      if (err?.name !== "AbortError") notify(`Link: ${url}`);
+    }
+  };
+
   const reset = () => {
     setCreated(null);
     setTitle(""); setDate(""); setTime(""); setLocation(""); setRules("");
     setSport("Cricket"); setMatchType("Friendly"); setSkill("All levels");
     setGear(["Ball"]); setPrivacy("Public"); setRecurrence("Once");
     setPlayersMax(10); setApprovalMode(false); setStreamOn(false); setStreamUrl(""); setPinHere(false);
+    setVenue(null); setSuggestions([]);
     setErrors({});
   };
 
@@ -97,7 +139,7 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
         <div style={{ fontSize: 64, marginBottom: 16 }}>🎉</div>
         <div className="match-hero-title" style={{ marginBottom: 8 }}>Match Posted!</div>
         <div style={{ color: theme.textMuted, fontSize: 14, marginBottom: 24 }}>
-          It's live on the map. Nearby players are being notified.
+          It's on the board now. Share the link so your group can join.
         </div>
 
         <div style={{ background: theme.accentDim, border: `1px solid ${theme.accent}30`, borderRadius: 14, padding: "14px 20px", marginBottom: 16, width: "100%", textAlign: "left" }}>
@@ -113,9 +155,10 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
         </div>
 
         <div style={{ display: "flex", gap: 8, width: "100%" }}>
-          <button className="submit-btn" style={{ flex: 1 }} onClick={() => onOpenMatch(created)}>Open match</button>
-          <button className="ghost-btn" onClick={reset}>Post another</button>
+          <button className="submit-btn" style={{ flex: 1 }} onClick={shareCreated}>Share link</button>
+          <button className="ghost-btn" onClick={() => onOpenMatch(created)}>Open match</button>
         </div>
+        <button className="see-all" style={{ marginTop: 16 }} onClick={reset}>Post another</button>
         <button className="see-all" style={{ marginTop: 16 }} onClick={onDone}>Back to map</button>
       </div>
     );
@@ -171,28 +214,50 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
           <input
             id="loc"
             className={`form-input ${errors.location ? "invalid" : ""}`}
-            placeholder="📍 Ground or venue name"
+            placeholder="Search for the ground or type its name"
+            autoComplete="off"
             value={location}
-            onChange={(e) => setLocation(e.target.value)}
+            onChange={(e) => { typedRef.current = true; setVenue(null); setLocation(e.target.value); }}
           />
           {errors.location && <div className="field-error">{errors.location}</div>}
 
-          <div
-            className="settings-row"
-            style={{ marginTop: 10, borderBottom: "none", padding: "6px 0" }}
-            {...tappable(() => setPinHere((v) => !v), `Pin at my current location: ${pinHere ? "on" : "off"}`)}
-            aria-pressed={pinHere}
-          >
-            <div style={{ minWidth: 0 }}>
-              <div className="settings-label">Pin at my current location</div>
-              <div className="settings-sub">
-                {pinHere
-                  ? "Your coordinates will be saved and shown on the map"
-                  : "Off — the match is listed by name only, with no map pin"}
-              </div>
+          {suggestions.length > 0 && (
+            <div className="place-results" aria-label="Matching places">
+              {suggestions.map((p) => (
+                <button key={p.id} type="button" className="place-result" onClick={() => pickVenue(p)}>
+                  <div className="place-result-name">{p.name}</div>
+                  {p.detail && <div className="place-result-sub">{p.detail}</div>}
+                </button>
+              ))}
             </div>
-            <div className={`switch ${pinHere ? "on" : ""}`}><div className="switch-knob" /></div>
-          </div>
+          )}
+          {searching && !suggestions.length && (
+            <div style={{ fontSize: 12, color: theme.textMuted, marginTop: 6 }}>Searching…</div>
+          )}
+
+          {venue ? (
+            <div className="place-pinned">
+              ✓ Pinned on the map
+              <button type="button" onClick={() => setVenue(null)}>remove pin</button>
+            </div>
+          ) : (
+            <div
+              className="settings-row"
+              style={{ marginTop: 10, borderBottom: "none", padding: "6px 0" }}
+              {...tappable(() => setPinHere((v) => !v), `Pin at my current location: ${pinHere ? "on" : "off"}`)}
+              aria-pressed={pinHere}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div className="settings-label">Pin at my current location</div>
+                <div className="settings-sub">
+                  {pinHere
+                    ? "Use this if you're at the ground now"
+                    : "Off. Pick the ground from the search, or the match shows by name only"}
+                </div>
+              </div>
+              <div className={`switch ${pinHere ? "on" : ""}`}><div className="switch-knob" /></div>
+            </div>
+          )}
         </div>
 
         <div className="form-group row-2">

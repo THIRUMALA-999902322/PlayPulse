@@ -42,12 +42,5 @@ export const buildNotifications = (matches, joinedIds, userId) => {
     }
   }
 
-  if (!list.length) {
-    list.push(
-      { id: "w1", icon: "🎉", color: theme.accent, title: "Welcome to PlayPulse", body: "Post your first match — nearby players get notified straight away.", time: new Date().toISOString() },
-      { id: "w2", icon: "📍", color: theme.textMuted, title: "Turn on location", body: "Allow GPS so the map can show games happening around you.", time: new Date(Date.now() - 3600000).toISOString() }
-    );
-  }
-
   return list.sort((a, b) => new Date(a.time) - new Date(b.time)).slice(0, 12);
 };

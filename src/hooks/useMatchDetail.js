@@ -141,6 +141,7 @@ export const useMatchDetail = (match) => {
     const text = body.trim();
     if (!text) return false;
     if (!requireAuth("send a message")) return false;
+    if (!live) { notify("Can't reach the server. Check your connection and try again.", "error"); return false; }
 
     const optimistic = {
       id: `tmp-${Date.now()}`,
@@ -150,8 +151,6 @@ export const useMatchDetail = (match) => {
       mine: true,
     };
     setMessages((prev) => ({ ...prev, [channel]: [...(prev[channel] || []), optimistic] }));
-
-    if (!live) return true;
 
     setSending(true);
     const { data, error } = await supabase
@@ -176,6 +175,7 @@ export const useMatchDetail = (match) => {
   /** Organiser-only. Writes both sides together so the board is never half-saved. */
   const saveScoreboard = useCallback(async (rows) => {
     if (!requireAuth("edit the scoreboard")) return false;
+    if (!live) { notify("Can't reach the server. Check your connection and try again.", "error"); return false; }
 
     const cleaned = rows.map((t, i) => ({
       position: i + 1,
@@ -186,8 +186,6 @@ export const useMatchDetail = (match) => {
 
     const before = teams;
     setTeams(cleaned);
-
-    if (!live) { notify("Scoreboard saved"); return true; }
 
     const { error } = await supabase
       .from("match_teams")
@@ -203,14 +201,14 @@ export const useMatchDetail = (match) => {
     return true;
   }, [live, matchId, teams, requireAuth, notify, readableError]);
 
-  /** Organiser-only. The headline is derived so the badge and text always agree. */
-  const postCommentary = useCallback(async ({ over, kind, body }) => {
+  /** Organiser-only. The headline comes from the sport's score buttons. */
+  const postCommentary = useCallback(async ({ over, kind, headline = null, body }) => {
     if (!requireAuth("post a score update")) return false;
     const overLabel = over.trim();
     const text = body.trim();
     if (!overLabel || !text) return false;
+    if (!live) { notify("Can't reach the server. Check your connection and try again.", "error"); return false; }
 
-    const headline = { six: "SIX!", four: "FOUR!", wicket: "WICKET!" }[kind] || null;
     const entry = {
       id: `tmp-${Date.now()}`,
       over: overLabel,
@@ -219,8 +217,6 @@ export const useMatchDetail = (match) => {
       body: headline ? ` ${text}` : text,
     };
     setCommentary((prev) => [entry, ...prev]);
-
-    if (!live) { notify("Update posted"); return true; }
 
     const { data, error } = await supabase
       .from("commentary")
