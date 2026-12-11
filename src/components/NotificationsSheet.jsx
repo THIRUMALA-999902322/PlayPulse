@@ -13,6 +13,15 @@ const NotificationsSheet = ({ onClose, onOpenMatch }) => {
 
   return (
     <Sheet title="Notifications" onClose={onClose}>
+      {items.length === 0 && (
+        <div className="empty-state" style={{ padding: "28px 8px" }}>
+          <div className="empty-icon">🔔</div>
+          <div className="empty-text">Nothing new</div>
+          <div style={{ fontSize: 12, color: theme.textDim, marginTop: 6, lineHeight: 1.6 }}>
+            Reminders for games you join, players joining yours and games about to start show up here.
+          </div>
+        </div>
+      )}
       {items.map((n) => (
         <div
           key={n.id}

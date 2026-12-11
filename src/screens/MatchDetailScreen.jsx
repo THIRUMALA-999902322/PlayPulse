@@ -5,7 +5,7 @@ import Sheet from "../components/Sheet";
 import { useAppData } from "../hooks/useAppData";
 import { useAuth } from "../hooks/useAuth";
 import { useMatchDetail } from "../hooks/useMatchDetail";
-import { CHECK_STEPS } from "../lib/constants";
+import { CHECK_STEPS, scoreEventsFor } from "../lib/constants";
 import { downloadMatchICS } from "../lib/calendar";
 import { clockTime, displayStatus, distanceLabel, formatMatchTime, startsIn, youtubeEmbed } from "../lib/format";
 import { theme } from "../styles/theme";
@@ -21,7 +21,6 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
   const live = matches.find((m) => m.id === match?.id) || match;
 
   const [tab, setTab] = useState(initialTab);
-  const [chatChannel, setChatChannel] = useState("match");
   const [draft, setDraft] = useState("");
   const [showCancel, setShowCancel] = useState(false);
   const [showReschedule, setShowReschedule] = useState(false);
@@ -29,7 +28,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
   const [newTime, setNewTime] = useState("");
   const [busy, setBusy] = useState(false);
   const [playingStream, setPlayingStream] = useState(false);
-  const [entryKind, setEntryKind] = useState("normal");
+  const [entryKey, setEntryKey] = useState(null);
   const [entryOver, setEntryOver] = useState("");
   const [entryBody, setEntryBody] = useState("");
   const [posting, setPosting] = useState(false);
@@ -47,18 +46,20 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
   // App remounts this screen per match (via key), so `initialTab` seeds state directly.
   useEffect(() => {
     if (tab === "chat") setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 60);
-  }, [tab, messages, chatChannel]);
+  }, [tab, messages]);
 
   if (!live) return null;
 
   const players = roster[live.id] || [];
   const isJoined = joinedIds.includes(live.id);
   const isOrganiser = !!user && live.createdBy === user.id;
+  const scoring = scoreEventsFor(live.sport);
   const isFull = live.joined >= live.max;
   const myStep = myCheckinStep(live.id);
   const soon = startsIn(live.matchTime);
   const embed = youtubeEmbed(live.streamUrl);
   const status = displayStatus(live);
+  const distance = distanceLabel(userPos, live.lat, live.lng);
   const closed = status === "cancelled" || status === "ended";
   // The counter is authoritative; named players are only those with a roster row.
   const unnamed = Math.max(live.joined - players.length, 0);
@@ -74,7 +75,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
   const handleSend = async () => {
     const text = draft;
     setDraft("");
-    const ok = await sendMessage(chatChannel, text);
+    const ok = await sendMessage("match", text);
     if (!ok) setDraft(text);
   };
 
@@ -100,9 +101,10 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
 
   const handlePostUpdate = async () => {
     setPosting(true);
-    const ok = await postCommentary({ over: entryOver, kind: entryKind, body: entryBody });
+    const event = scoring.events.find((e) => e.key === entryKey) || scoring.events[0];
+    const ok = await postCommentary({ over: entryOver, kind: event.kind, headline: event.headline, body: entryBody });
     setPosting(false);
-    if (ok) { setEntryOver(""); setEntryBody(""); setEntryKind("normal"); }
+    if (ok) { setEntryOver(""); setEntryBody(""); setEntryKey(null); }
   };
 
   const handleShare = async () => {
@@ -119,7 +121,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
 
   const handleCancel = async () => {
     setBusy(true);
-    const ok = await updateMatch(live.id, { status: "cancelled" }, "Match cancelled — players notified");
+    const ok = await updateMatch(live.id, { status: "cancelled" }, "Match cancelled");
     setBusy(false);
     setShowCancel(false);
     if (ok) setTimeout(onBack, 700);
@@ -142,7 +144,9 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
         <button className="back-btn" onClick={onBack} aria-label="Back">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
-        <div className="match-hero-sport">{live.emoji} {live.sport} · {distanceLabel(userPos, live.lat, live.lng)}</div>
+        <div className="match-hero-sport">
+          {live.emoji} {live.sport}{distance ? ` · ${distance} away` : ""}
+        </div>
         <div className="match-hero-title">{live.title}</div>
         <div style={{ display: "flex", gap: 8, paddingBottom: 8, flexWrap: "wrap", alignItems: "center" }}>
           <StatusBadge status={status} />
@@ -298,47 +302,60 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
         {/* ── CHAT ── */}
         {tab === "chat" && (
           <>
-            <div className="toggle-group" style={{ marginBottom: 16 }}>
-              {[["match", "🌐 Match Chat"], ["team", "🔒 Team Chat"]].map(([key, label]) => (
-                <button key={key} className={`toggle-btn ${chatChannel === key ? "on" : ""}`} onClick={() => setChatChannel(key)}>{label}</button>
-              ))}
-            </div>
-
-            {(messages[chatChannel] || []).length === 0 ? (
+            {!(isJoined || isOrganiser) ? (
+              // Chat is visible to the players in the game, so outsiders get
+              // the reason rather than an empty room.
               <div className="empty-state" style={{ padding: "28px 0" }}>
                 <div className="empty-icon">💬</div>
-                <div className="empty-text">No messages yet. Say hello 👋</div>
+                <div className="empty-text">Join to see the chat</div>
+                <div style={{ fontSize: 12, color: theme.textDim, marginTop: 6 }}>
+                  Messages here are only shared with the organiser and the players who joined.
+                </div>
               </div>
             ) : (
-              <div className="chat-messages">
-                {(messages[chatChannel] || []).map((m) => (
-                  <div key={m.id} className={`msg-row ${m.mine ? "me" : ""}`}>
-                    {!m.mine && <Avatar name={m.name} size={32} radius="8px" className="msg-av" />}
-                    <div className="msg-bubble">
-                      {!m.mine && <div className="msg-name">{m.name}</div>}
-                      <div className="msg-text">{m.body}</div>
-                      <div className="msg-time">{clockTime(m.at)}</div>
+              <>
+                {messages.match.length === 0 ? (
+                  <div className="empty-state" style={{ padding: "28px 0" }}>
+                    <div className="empty-icon">💬</div>
+                    <div className="empty-text">No messages yet</div>
+                    <div style={{ fontSize: 12, color: theme.textDim, marginTop: 6 }}>
+                      Sort out kit, lifts and who's bringing the ball.
                     </div>
                   </div>
-                ))}
-                <div ref={chatEndRef} />
-              </div>
-            )}
+                ) : (
+                  <div className="chat-messages">
+                    {messages.match.map((m) => (
+                      <div key={m.id} className={`msg-row ${m.mine ? "me" : ""}`}>
+                        {!m.mine && <Avatar name={m.name} size={32} radius="8px" className="msg-av" />}
+                        <div className="msg-bubble">
+                          {!m.mine && <div className="msg-name">{m.name}</div>}
+                          <div className="msg-text">{m.body}</div>
+                          <div className="msg-time">{clockTime(m.at)}</div>
+                        </div>
+                      </div>
+                    ))}
+                    <div ref={chatEndRef} />
+                  </div>
+                )}
 
-            <div className="chat-input-row">
-              <input
-                className="chat-input"
-                placeholder={chatChannel === "team" ? "Message your team…" : "Message everyone…"}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleSend(); }}
-              />
-              <button className="send-btn" onClick={handleSend} disabled={sending || !draft.trim()} aria-label="Send message">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-                  <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
-                </svg>
-              </button>
-            </div>
+                <div className="chat-input-row">
+                  <input
+                    className="chat-input"
+                    placeholder="Message the players…"
+                    aria-label="Message"
+                    maxLength={500}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleSend(); }}
+                  />
+                  <button className="send-btn" onClick={handleSend} disabled={sending || !draft.trim()} aria-label="Send message">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                      <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                    </svg>
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -423,21 +440,24 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
                 <div className="section-title" style={{ fontSize: 14, marginBottom: 12 }}>Post an update</div>
 
                 <div className="toggle-group" style={{ marginBottom: 12 }}>
-                  {[["normal", "Ball"], ["four", "Four"], ["six", "Six"], ["wicket", "Wicket"]].map(([key, label]) => (
-                    <button key={key} className={`toggle-btn ${entryKind === key ? "on" : ""}`} onClick={() => setEntryKind(key)}>
-                      {label}
-                    </button>
-                  ))}
+                  {scoring.events.map((e) => {
+                    const on = (entryKey ?? scoring.events[0].key) === e.key;
+                    return (
+                      <button key={e.key} className={`toggle-btn ${on ? "on" : ""}`} aria-pressed={on} onClick={() => setEntryKey(e.key)}>
+                        {e.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
                     className="form-input"
                     style={{ width: 84, flexShrink: 0, textAlign: "center" }}
-                    placeholder="8.4"
+                    placeholder={scoring.period}
                     value={entryOver}
                     onChange={(e) => setEntryOver(e.target.value)}
-                    aria-label="Over or minute"
+                    aria-label={scoring.periodLabel}
                   />
                   <input
                     className="form-input"
@@ -473,7 +493,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
                 <div className="empty-text">
                   {isOrganiser && !closed
                     ? "No updates yet — post the first one above."
-                    : "Ball-by-ball updates appear here once the organiser starts posting."}
+                    : "Updates appear here once the organiser starts posting."}
                 </div>
               </div>
             )}
@@ -509,7 +529,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, gap: 10 }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 700 }}>{live.joined} players · {live.sport}</div>
-                <div style={{ fontSize: 11, color: theme.textMuted, marginTop: 2 }}>Streamed with the organiser's approval</div>
+                <div style={{ fontSize: 11, color: theme.textMuted, marginTop: 2 }}>Stream link added by the organiser</div>
               </div>
               <button className="ghost-btn" style={{ padding: "8px 14px", fontSize: 12 }}
                 onClick={() => window.open(live.streamUrl, "_blank", "noopener")}>
@@ -517,7 +537,6 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
               </button>
             </div>
 
-            <div className="role-note">Streaming is organiser-controlled. Only approved broadcasters can go live for this match.</div>
           </>
         )}
 

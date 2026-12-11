@@ -183,10 +183,6 @@ const AuthScreen = ({ reason, onClose }) => {
           Keep browsing as a guest →
         </button>
       </div>
-
-      <div style={{ textAlign: "center", marginTop: 12, fontSize: 11, color: theme.textDim, lineHeight: 1.6 }}>
-        By continuing you agree to PlayPulse's Terms &amp; Privacy Policy
-      </div>
     </div>
   );
 };

@@ -2,7 +2,7 @@ import { useState } from "react";
 import Sheet from "../components/Sheet";
 import { useAppData } from "../hooks/useAppData";
 import { useAuth } from "../hooks/useAuth";
-import { initials } from "../lib/format";
+import { displayStatus, initials } from "../lib/format";
 import { tappable } from "../lib/a11y";
 import { theme } from "../styles/theme";
 
@@ -18,7 +18,7 @@ const PRIVACY_ROWS = [
 ];
 
 const ProfileScreen = ({ onSignIn }) => {
-  const { profile, updateProfile, notify, matches, joinedIds, leagues } = useAppData();
+  const { profile, updateProfile, notify, matches, joinedIds } = useAppData();
   const { user, signOut } = useAuth();
 
   const [showEdit, setShowEdit] = useState(false);
@@ -31,6 +31,7 @@ const ProfileScreen = ({ onSignIn }) => {
   const bio = profile?.bio || "";
   const played = profile?.matches_played ?? joinedIds.length;
   const hosted = user ? matches.filter((m) => m.createdBy === user.id).length : 0;
+  const upcoming = matches.filter((m) => joinedIds.includes(m.id) && ["open", "soon", "full", "live"].includes(displayStatus(m))).length;
 
   const openEdit = () => {
     setEditName(profile?.username || "");
@@ -82,8 +83,8 @@ const ProfileScreen = ({ onSignIn }) => {
         <div className="profile-stats">
           <div className="pstat"><div className="pstat-num">{played}</div><div className="pstat-label">Matches</div></div>
           <div className="pstat"><div className="pstat-num">{hosted}</div><div className="pstat-label">Hosted</div></div>
-          <div className="pstat"><div className="pstat-num">{leagues.length}</div><div className="pstat-label">Leagues</div></div>
-          <div className="pstat"><div className="pstat-num">{profile?.reliability_score ?? 100}%</div><div className="pstat-label">Reliable</div></div>
+          <div className="pstat"><div className="pstat-num">{upcoming}</div><div className="pstat-label">Upcoming</div></div>
+          <div className="pstat"><div className="pstat-num">{user ? `${profile?.reliability_score ?? 100}%` : "–"}</div><div className="pstat-label">Reliable</div></div>
         </div>
 
         {!user && (
@@ -130,9 +131,9 @@ const ProfileScreen = ({ onSignIn }) => {
 
           <div
             className="settings-row"
-            {...tappable(() => window.open("mailto:hello@playpulse.app?subject=PlayPulse%20feedback", "_blank", "noopener"), "Help and feedback")}
+            {...tappable(() => window.open("https://github.com/THIRUMALA-999902322/PlayPulse/issues/new", "_blank", "noopener"), "Help and feedback")}
           >
-            <div><div className="settings-label">Help &amp; feedback</div><div className="settings-sub">Tell us what's broken or missing</div></div>
+            <div><div className="settings-label">Help &amp; feedback</div><div className="settings-sub">Report a bug or ask for a feature</div></div>
             <div style={{ color: theme.textMuted }}>›</div>
           </div>
 
@@ -184,8 +185,8 @@ const ProfileScreen = ({ onSignIn }) => {
               The <strong style={{ color: theme.text }}>+</strong> button posts a new game in about fifteen seconds.
             </p>
             <p style={{ marginBottom: 12 }}>
-              Open any match to chat with players, follow the score, watch a stream, chip in for kit, and check in on the day —
-              all inside that match rather than scattered across the app.
+              Open any match to chat with the other players, follow the score, watch a stream and check in on the day,
+              all inside that match.
             </p>
             <p>
               Your <strong style={{ color: theme.text }}>Portfolio</strong> keeps official and practice stats apart, so your record

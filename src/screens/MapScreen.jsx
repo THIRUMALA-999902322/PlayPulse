@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
 import MatchCard from "../components/MatchCard";
@@ -8,16 +8,10 @@ import { buildNotifications } from "../lib/notifications";
 import { useAppData } from "../hooks/useAppData";
 import { useAuth } from "../hooks/useAuth";
 import { sportColor, sportEmoji } from "../lib/constants";
-import { displayStatus, distanceLabel, greeting, startsIn } from "../lib/format";
+import { displayStatus, distanceLabel, formatMatchTime, greeting, startsIn } from "../lib/format";
 import { tappable } from "../lib/a11y";
+import { guessStartPosition, tileLayer } from "../lib/map";
 import { theme } from "../styles/theme";
-
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-  iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-  shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-});
 
 const matchIcon = (emoji, color, isLive) =>
   L.divIcon({
@@ -39,10 +33,32 @@ const meIcon = L.divIcon({
   iconSize: [40, 40], iconAnchor: [20, 20], className: "",
 });
 
-/** Exposes the map instance so the recentre button can drive it. */
-const MapBridge = ({ onReady }) => {
+/**
+ * Keeps the view honest as data arrives: jumps to the player once GPS answers,
+ * and with no fix, frames the games that are on the map instead of an empty
+ * patch of city.
+ */
+const ViewController = ({ userPos, gpsStatus, pinned, onReady }) => {
   const map = useMap();
+  const lastFix = useRef(null);
+  const framedPins = useRef(false);
+
   useEffect(() => { onReady(map); }, [map, onReady]);
+
+  useEffect(() => {
+    if (gpsStatus !== "ok" || !userPos) return;
+    const key = userPos.join(",");
+    if (lastFix.current === key) return;
+    lastFix.current = key;
+    map.flyTo(userPos, Math.max(map.getZoom(), 14), { duration: 0.8 });
+  }, [map, userPos, gpsStatus]);
+
+  useEffect(() => {
+    if (gpsStatus !== "denied" || userPos || framedPins.current || pinned.length === 0) return;
+    framedPins.current = true;
+    map.fitBounds(L.latLngBounds(pinned.map((m) => [m.lat, m.lng])), { padding: [40, 40], maxZoom: 14 });
+  }, [map, userPos, gpsStatus, pinned]);
+
   return null;
 };
 
@@ -51,7 +67,7 @@ const KIND_MAP = { Matches: "pickup", Leagues: "league", Practice: "practice" };
 const SPORT_CHIPS = ["All", "Cricket", "Football", "Basketball", "Badminton", "Tennis"];
 
 const MapScreen = ({ onOpenMatch }) => {
-  const { matches, userPos, gpsStatus, joinedIds, offline } = useAppData();
+  const { matches, loading, userPos, gpsStatus, locate, joinedIds, offline } = useAppData();
   const { user } = useAuth();
 
   const [kindFilter, setKindFilter] = useState("All");
@@ -61,6 +77,8 @@ const MapScreen = ({ onOpenMatch }) => {
   const [showSearch, setShowSearch] = useState(false);
   const mapRef = useRef(null);
   const searchRef = useRef(null);
+  const [startPos] = useState(() => userPos || guessStartPosition());
+  const keepMap = useCallback((m) => { mapRef.current = m; }, []);
 
   useEffect(() => { if (showSearch) setTimeout(() => searchRef.current?.focus(), 80); }, [showSearch]);
 
@@ -138,10 +156,10 @@ const MapScreen = ({ onOpenMatch }) => {
       <div className="greeting">
         <div className="greeting-hi">
           {greeting()}{user ? "" : " 👋"}
-          {offline && <span style={{ color: theme.warning }}> · offline mode</span>}
+          {offline && <span style={{ color: theme.warning }}> · can't reach the server</span>}
         </div>
         <div className="greeting-line">
-          <span>{liveMatches.length} LIVE</span> · {fillCount} FILLING NEAR YOU
+          <span>{liveMatches.length} LIVE</span> · {fillCount} NEED PLAYERS
         </div>
       </div>
 
@@ -163,75 +181,70 @@ const MapScreen = ({ onOpenMatch }) => {
       )}
 
       <div className="map-container">
-        {userPos ? (
-          <>
-            <MapContainer
-              center={userPos}
-              zoom={15}
-              style={{ height: "100%", width: "100%", background: theme.bg }}
-              zoomControl={false}
-              attributionControl={false}
+        <MapContainer
+          center={startPos}
+          zoom={userPos ? 14 : 11}
+          style={{ height: "100%", width: "100%", background: theme.bg }}
+          zoomControl={false}
+        >
+          <TileLayer
+            url={tileLayer.url}
+            attribution={tileLayer.attribution}
+            maxZoom={tileLayer.maxZoom}
+            className={tileLayer.className}
+          />
+          <ViewController userPos={userPos} gpsStatus={gpsStatus} pinned={pinned} onReady={keepMap} />
+
+          {userPos && (
+            <Marker position={userPos} icon={meIcon} title="You">
+              <Popup><strong style={{ fontSize: 12 }}>📍 You are here</strong></Popup>
+            </Marker>
+          )}
+
+          {pinned.map((m) => (
+            <Marker
+              key={m.id}
+              position={[m.lat, m.lng]}
+              title={m.title}
+              icon={matchIcon(m.emoji, sportColor[m.sport] || sportColor.default, displayStatus(m) === "live")}
             >
-              <TileLayer
-                url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                subdomains="abcd"
-                maxZoom={19}
-              />
-              <MapBridge onReady={(m) => { mapRef.current = m; }} />
+              <Popup>
+                <div style={{ fontSize: 12, minWidth: 160, lineHeight: 1.6 }}>
+                  <strong style={{ fontSize: 13 }}>{m.title}</strong><br />
+                  <span style={{ color: theme.textMuted }}>📍 {m.location}</span><br />
+                  <span style={{ color: theme.textMuted }}>🕐 {formatMatchTime(m.matchTime)} · 👥 {m.joined}/{m.max}</span><br />
+                  <button className="join-btn" style={{ marginTop: 8 }} onClick={() => onOpenMatch(m)}>
+                    View match →
+                  </button>
+                </div>
+              </Popup>
+            </Marker>
+          ))}
+        </MapContainer>
 
-              <Marker position={userPos} icon={meIcon}>
-                <Popup><strong style={{ fontSize: 12 }}>📍 You are here</strong></Popup>
-              </Marker>
+        <button
+          className="map-recenter"
+          aria-label={userPos ? "Centre map on me" : "Find my location"}
+          onClick={() => (userPos ? mapRef.current?.flyTo(userPos, 15, { duration: 0.8 }) : locate({ explain: true }))}
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+          </svg>
+        </button>
 
-              {pinned.map((m) => (
-                <Marker
-                  key={m.id}
-                  position={[m.lat, m.lng]}
-                  icon={matchIcon(m.emoji, sportColor[m.sport] || sportColor.default, m.status === "live")}
-                  eventHandlers={{ click: () => onOpenMatch(m) }}
-                >
-                  <Popup>
-                    <div style={{ fontSize: 12, minWidth: 150, lineHeight: 1.6 }}>
-                      <strong style={{ fontSize: 13 }}>{m.title}</strong><br />
-                      <span style={{ color: theme.textMuted }}>📍 {m.location}</span><br />
-                      <span style={{ color: theme.textMuted }}>👥 {m.joined}/{m.max} players</span><br />
-                      <button
-                        className="join-btn"
-                        style={{ marginTop: 6 }}
-                        onClick={() => onOpenMatch(m)}
-                      >
-                        View match →
-                      </button>
-                    </div>
-                  </Popup>
-                </Marker>
-              ))}
-            </MapContainer>
-
-            <button
-              className="map-recenter"
-              aria-label="Centre map on me"
-              onClick={() => mapRef.current?.flyTo(userPos, 15, { duration: 0.8 })}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
-              </svg>
-            </button>
-          </>
+        {!userPos ? (
+          // Until there's a fix the pill is the way to ask for one; a pending
+          // browser prompt is easy to miss, so it never just says "finding you".
+          <button className="map-overlay-pill" onClick={() => locate({ explain: true })}>
+            📍 {gpsStatus === "loading" ? "Allow location to see games near you" : "Turn on location to see games near you"}
+          </button>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center", justifyContent: "center", height: "100%" }}>
-            <div style={{ fontSize: 24 }}>📍</div>
-            <div style={{ color: theme.textMuted, fontSize: 13 }}>Getting your location…</div>
+          <div className="map-overlay-pill">
+            {pinned.length === 0 ? "No games pinned here yet"
+              : unpinned > 0 ? `${pinned.length} on the map · ${unpinned} listed below without a pin`
+              : "Tap a pin to see the game"}
           </div>
         )}
-
-        <div className="map-overlay-pill">
-          {gpsStatus === "loading" ? "📍 Getting location…"
-            : gpsStatus === "denied" ? "📍 Location off · showing central London"
-            : pinned.length === 0 ? "📍 No pinned matches yet"
-            : unpinned > 0 ? `📍 ${pinned.length} on the map · ${unpinned} without a pin`
-            : "📍 Tap a pin to open the match"}
-        </div>
       </div>
 
       <div style={{ paddingTop: 14 }}>
@@ -263,12 +276,15 @@ const MapScreen = ({ onOpenMatch }) => {
 
         {needsPlayers.map((m) => {
           const soon = startsIn(m.matchTime);
+          const distance = distanceLabel(userPos, m.lat, m.lng);
           return (
             <div key={m.id} className="quick-fill" {...tappable(() => onOpenMatch(m), `${m.title} — needs ${m.max - m.joined} more`)}>
               <div className="quick-fill-icon">{m.emoji}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="quick-fill-title">{m.title}</div>
-                <div className="quick-fill-sub">📍 {m.location} · {distanceLabel(userPos, m.lat, m.lng)}</div>
+                <div className="quick-fill-sub">
+                  📍 {m.location}{distance ? ` · ${distance}` : ""}
+                </div>
                 {soon && <div className="expiry-chip">⏳ Starts in {soon}</div>}
               </div>
               <div className="need-badge">Need {m.max - m.joined}</div>
@@ -278,7 +294,13 @@ const MapScreen = ({ onOpenMatch }) => {
 
         {rest.map((m) => <MatchCard key={m.id} match={m} onOpen={onOpenMatch} />)}
 
-        {visible.length === 0 && (
+        {loading && matches.length === 0 && (
+          <div aria-busy="true" aria-label="Loading games">
+            {[0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
+          </div>
+        )}
+
+        {!loading && visible.length === 0 && (
           <div className="empty-state">
             {matches.length === 0 ? (
               // A brand-new board is not the same as a filtered-out one, and
@@ -291,7 +313,7 @@ const MapScreen = ({ onOpenMatch }) => {
                 <div style={{ fontSize: 12, color: theme.textDim, lineHeight: 1.7, maxWidth: 290, margin: "0 auto" }}>
                   {offline
                     ? "Check your connection and pull the app open again."
-                    : "Be the one who starts it. Tap the + button, pick a sport and a time, and your game goes out to everyone nearby."}
+                    : "Be the one who starts it. Tap the + button, pick a sport and a time, and it shows up here for anyone looking for a game."}
                 </div>
               </>
             ) : (

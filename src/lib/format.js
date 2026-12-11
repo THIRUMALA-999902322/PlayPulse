@@ -87,9 +87,9 @@ export const relativeTime = (iso) => {
 export const clockTime = (iso = new Date().toISOString()) =>
   new Date(iso).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true });
 
-/** Straight-line distance, rendered the way a player would say it. */
+/** Straight-line distance, rendered the way a player would say it. Null when either end is unknown. */
 export const distanceLabel = (from, lat, lng) => {
-  if (!from || lat == null || lng == null) return "Nearby";
+  if (!from || lat == null || lng == null) return null;
   const toRad = (deg) => (deg * Math.PI) / 180;
   const R = 6371;
   const dLat = toRad(lat - from[0]);
@@ -98,7 +98,7 @@ export const distanceLabel = (from, lat, lng) => {
             Math.cos(toRad(from[0])) * Math.cos(toRad(lat)) * Math.sin(dLng / 2) ** 2;
   const km = 2 * R * Math.asin(Math.sqrt(a));
   const miles = km * 0.621371;
-  if (miles < 0.1) return "Here";
+  if (miles < 0.1) return "under 0.1 mi";
   if (miles < 10) return `${miles.toFixed(1)} mi`;
   return `${Math.round(miles)} mi`;
 };
