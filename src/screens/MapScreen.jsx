@@ -232,14 +232,15 @@ const MapScreen = ({ onOpenMatch }) => {
           </svg>
         </button>
 
-        {gpsStatus === "denied" && !userPos ? (
+        {!userPos ? (
+          // Until there's a fix the pill is the way to ask for one; a pending
+          // browser prompt is easy to miss, so it never just says "finding you".
           <button className="map-overlay-pill" onClick={() => locate({ explain: true })}>
-            📍 Turn on location to see games near you
+            📍 {gpsStatus === "loading" ? "Allow location to see games near you" : "Turn on location to see games near you"}
           </button>
         ) : (
           <div className="map-overlay-pill">
-            {gpsStatus === "loading" && !userPos ? "📍 Finding you…"
-              : pinned.length === 0 ? "No games pinned here yet"
+            {pinned.length === 0 ? "No games pinned here yet"
               : unpinned > 0 ? `${pinned.length} on the map · ${unpinned} listed below without a pin`
               : "Tap a pin to see the game"}
           </div>
@@ -312,7 +313,7 @@ const MapScreen = ({ onOpenMatch }) => {
                 <div style={{ fontSize: 12, color: theme.textDim, lineHeight: 1.7, maxWidth: 290, margin: "0 auto" }}>
                   {offline
                     ? "Check your connection and pull the app open again."
-                    : "Be the one who starts it. Tap the + button, pick a sport and a time, and your game goes out to everyone nearby."}
+                    : "Be the one who starts it. Tap the + button, pick a sport and a time, and it shows up here for anyone looking for a game."}
                 </div>
               </>
             ) : (

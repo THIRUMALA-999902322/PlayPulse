@@ -46,17 +46,19 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
   const [venue, setVenue] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const typedRef = useRef(false);
 
   useEffect(() => {
-    if (!typedRef.current || venue || location.trim().length < 3) { setSuggestions([]); return undefined; }
+    if (!typedRef.current || venue || location.trim().length < 3) { setSuggestions([]); setSearchFailed(false); return undefined; }
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
         setSuggestions(await searchPlaces(location, userPos, ctrl.signal));
+        setSearchFailed(false);
       } catch {
-        if (!ctrl.signal.aborted) setSuggestions([]);
+        if (!ctrl.signal.aborted) { setSuggestions([]); setSearchFailed(true); }
       } finally {
         if (!ctrl.signal.aborted) setSearching(false);
       }
@@ -233,6 +235,11 @@ const CreateScreen = ({ onDone, onOpenMatch }) => {
           )}
           {searching && !suggestions.length && (
             <div style={{ fontSize: 12, color: theme.textMuted, marginTop: 6 }}>Searching…</div>
+          )}
+          {searchFailed && !searching && (
+            <div style={{ fontSize: 12, color: theme.textMuted, marginTop: 6 }}>
+              Place search isn't responding. The match can still go out under this name.
+            </div>
           )}
 
           {venue ? (

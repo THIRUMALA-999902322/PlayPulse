@@ -84,7 +84,7 @@ const ProfileScreen = ({ onSignIn }) => {
           <div className="pstat"><div className="pstat-num">{played}</div><div className="pstat-label">Matches</div></div>
           <div className="pstat"><div className="pstat-num">{hosted}</div><div className="pstat-label">Hosted</div></div>
           <div className="pstat"><div className="pstat-num">{upcoming}</div><div className="pstat-label">Upcoming</div></div>
-          <div className="pstat"><div className="pstat-num">{profile?.reliability_score ?? 100}%</div><div className="pstat-label">Reliable</div></div>
+          <div className="pstat"><div className="pstat-num">{user ? `${profile?.reliability_score ?? 100}%` : "–"}</div><div className="pstat-label">Reliable</div></div>
         </div>
 
         {!user && (
