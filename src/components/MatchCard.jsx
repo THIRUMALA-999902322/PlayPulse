@@ -13,6 +13,7 @@ const MatchCard = ({ match, onOpen }) => {
   const isFull = match.joined >= match.max;
   const soon = startsIn(match.matchTime);
   const status = displayStatus(match);
+  const distance = distanceLabel(userPos, match.lat, match.lng);
 
   const kindSuffix = match.kind === "league" ? " · League" : match.kind === "practice" ? " · Practice" : "";
 
@@ -38,7 +39,7 @@ const MatchCard = ({ match, onOpen }) => {
       <div className="match-title">{match.title}</div>
 
       <div className="match-meta">
-        <div className="meta-item">📍 {distanceLabel(userPos, match.lat, match.lng)}</div>
+        <div className="meta-item">📍 {match.location}{distance ? ` · ${distance}` : ""}</div>
         <div className="meta-item">🕐 {formatMatchTime(match.matchTime)}</div>
         <div className="meta-item">👥 {match.joined}/{match.max}</div>
         <div className="meta-item">🎯 {match.skill}</div>

@@ -1,17 +1,27 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useAuth } from "./hooks/useAuth";
 import { useAppData } from "./hooks/useAppData";
-import { globalStyles, theme } from "./styles/theme";
+import { theme } from "./styles/theme";
 
-import AuthScreen from "./screens/AuthScreen";
 import MapScreen from "./screens/MapScreen";
 import MatchesScreen from "./screens/MatchesScreen";
-import LeagueDetailScreen from "./screens/LeagueDetailScreen";
-import MatchDetailScreen from "./screens/MatchDetailScreen";
-import CreateScreen from "./screens/CreateScreen";
-import PortfolioScreen from "./screens/PortfolioScreen";
-import ProfileScreen from "./screens/ProfileScreen";
 import Toast from "./components/Toast";
+
+// Everything past the first two tabs loads on demand, so the map paints
+// without waiting for screens most visits never open.
+const AuthScreen = lazy(() => import("./screens/AuthScreen"));
+const LeagueDetailScreen = lazy(() => import("./screens/LeagueDetailScreen"));
+const MatchDetailScreen = lazy(() => import("./screens/MatchDetailScreen"));
+const CreateScreen = lazy(() => import("./screens/CreateScreen"));
+const PortfolioScreen = lazy(() => import("./screens/PortfolioScreen"));
+const ProfileScreen = lazy(() => import("./screens/ProfileScreen"));
+
+const ScreenFallback = () => (
+  <div className="screen" style={{ padding: 20 }} aria-busy="true">
+    <div className="skeleton" style={{ height: 180 }} />
+    <div className="skeleton" />
+  </div>
+);
 
 const icons = {
   map:       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>,
@@ -31,7 +41,7 @@ const NAV = [
 
 export default function App() {
   const { loading: authLoading } = useAuth();
-  const { matches, loading: dataLoading, authPrompt, setAuthPrompt } = useAppData();
+  const { matches, authPrompt, setAuthPrompt } = useAppData();
 
   const [tab, setTab] = useState("map");
   const [view, setView] = useState({ name: "tab" });   // tab | match | league | create
@@ -61,30 +71,25 @@ export default function App() {
     ? { name: "match", match: deepLinked, matchTab: "overview" }
     : view;
 
-  if (authLoading || dataLoading) {
+  // Only the session check blocks the first paint: it reads local storage and
+  // settles almost at once. Match data streams in behind skeleton cards.
+  if (authLoading) {
     return (
-      <>
-        <style>{globalStyles}</style>
-        <div className="app-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <div style={{ textAlign: "center" }}>
-            <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 36, letterSpacing: 3, marginBottom: 8 }}>
-              PLAY<span style={{ color: theme.accent }}>PULSE</span>
-            </div>
-            <div style={{ color: theme.textMuted, fontSize: 13 }}>Finding games near you…</div>
-          </div>
+      <div className="app-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 36, letterSpacing: 3 }}>
+          PLAY<span style={{ color: theme.accent }}>PULSE</span>
         </div>
-      </>
+      </div>
     );
   }
 
   if (showAuth) {
     return (
-      <>
-        <style>{globalStyles}</style>
-        <div className="app-shell">
+      <div className="app-shell">
+        <Suspense fallback={<ScreenFallback />}>
           <AuthScreen reason={authPrompt} onClose={dismissAuth} />
-        </div>
-      </>
+        </Suspense>
+      </div>
     );
   }
 
@@ -99,9 +104,8 @@ export default function App() {
   };
 
   return (
-    <>
-      <style>{globalStyles}</style>
-      <div className="app-shell">
+    <div className="app-shell">
+      <Suspense fallback={<ScreenFallback />}>
         {current.name === "match" && (
           <MatchDetailScreen
             key={`${current.match.id}-${current.matchTab}`}
@@ -117,31 +121,31 @@ export default function App() {
           <CreateScreen onDone={closeOverlay} onOpenMatch={(m) => openMatch(m)} />
         )}
         {current.name === "tab" && renderTab()}
+      </Suspense>
 
-        {current.name === "tab" && (
-          <nav className="bottom-nav">
-            {NAV.map((item) =>
-              item.id === "create" ? (
-                <div key="fab" className="nav-fab" onClick={() => setView({ name: "create" })}>
-                  <button className="fab-btn" aria-label="Post a match">{icons.plus}</button>
-                </div>
-              ) : (
-                <button
-                  key={item.id}
-                  className={`nav-item ${tab === item.id ? "active" : ""}`}
-                  onClick={() => setTab(item.id)}
-                  aria-current={tab === item.id ? "page" : undefined}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              )
-            )}
-          </nav>
-        )}
+      {current.name === "tab" && (
+        <nav className="bottom-nav">
+          {NAV.map((item) =>
+            item.id === "create" ? (
+              <div key="fab" className="nav-fab">
+                <button className="fab-btn" aria-label="Post a match" onClick={() => setView({ name: "create" })}>{icons.plus}</button>
+              </div>
+            ) : (
+              <button
+                key={item.id}
+                className={`nav-item ${tab === item.id ? "active" : ""}`}
+                onClick={() => setTab(item.id)}
+                aria-current={tab === item.id ? "page" : undefined}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            )
+          )}
+        </nav>
+      )}
 
-        <Toast />
-      </div>
-    </>
+      <Toast />
+    </div>
   );
 }

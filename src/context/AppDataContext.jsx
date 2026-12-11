@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
 import { useAuth } from "../hooks/useAuth";
 import { sportEmoji } from "../lib/constants";
+import { readLastPosition, saveLastPosition } from "../lib/map";
 import { AppDataContext } from "./contexts";
 
 const normalizeMatch = (row) => ({
@@ -70,7 +71,7 @@ export const AppDataProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(!isSupabaseConfigured);
 
-  const [userPos, setUserPos] = useState(null);
+  const [userPos, setUserPos] = useState(readLastPosition);
   const [gpsStatus, setGpsStatus] = useState("loading"); // loading | ok | denied
 
   const [toast, setToast] = useState(null);              // { message, type }
@@ -80,7 +81,8 @@ export const AppDataProvider = ({ children }) => {
   const notify = useCallback((message, type = "info") => {
     setToast({ message, type, key: Date.now() });
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
+    // Long messages stay up long enough to actually be read.
+    toastTimer.current = setTimeout(() => setToast(null), Math.min(6000, 1800 + message.length * 45));
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -98,18 +100,36 @@ export const AppDataProvider = ({ children }) => {
   }, [user]);
 
   // ── Location ──────────────────────────────────────────────────────────────
-  useEffect(() => {
+  // Distances are only shown from a real fix: this one, or the last one we
+  // saw on this device. Nothing is invented when location is off.
+  // `explain` is set when the player asked for it, so a refusal gets a reason
+  // rather than a button that silently does nothing.
+  const locate = useCallback(({ explain = false } = {}) => {
     if (!navigator.geolocation) {
-      setUserPos([51.5074, -0.1278]);
       setGpsStatus("denied");
+      if (explain) notify("This browser can't share your location", "warning");
       return;
     }
+    setGpsStatus("loading");
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => { setUserPos([coords.latitude, coords.longitude]); setGpsStatus("ok"); },
-      () => { setUserPos([51.5074, -0.1278]); setGpsStatus("denied"); },
-      { timeout: 8000 }
+      ({ coords }) => {
+        const pos = [coords.latitude, coords.longitude];
+        setUserPos(pos);
+        saveLastPosition(pos);
+        setGpsStatus("ok");
+      },
+      (err) => {
+        setGpsStatus("denied");
+        if (!explain) return;
+        notify(err.code === err.PERMISSION_DENIED
+          ? "Location is blocked for this site. Allow it in your browser settings, then try again."
+          : "Couldn't get a GPS fix. Try again in a moment.", "warning");
+      },
+      { timeout: 10000, maximumAge: 300000 }
     );
-  }, []);
+  }, [notify]);
+
+  useEffect(() => { locate(); }, [locate]);
 
   // ── Initial load ──────────────────────────────────────────────────────────
   const loadAll = useCallback(async () => {
@@ -405,7 +425,7 @@ export const AppDataProvider = ({ children }) => {
 
   const value = {
     matches, leagues, roster, leaderboard, profile, loading, offline,
-    userPos, gpsStatus, joinedIds, myCheckinStep,
+    userPos, gpsStatus, locate, joinedIds, myCheckinStep,
     toast, notify, dismissToast,
     authPrompt, setAuthPrompt, requireAuth,
     joinMatch, leaveMatch, createMatch, updateMatch,

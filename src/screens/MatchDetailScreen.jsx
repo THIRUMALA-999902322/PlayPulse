@@ -59,6 +59,7 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
   const soon = startsIn(live.matchTime);
   const embed = youtubeEmbed(live.streamUrl);
   const status = displayStatus(live);
+  const distance = distanceLabel(userPos, live.lat, live.lng);
   const closed = status === "cancelled" || status === "ended";
   // The counter is authoritative; named players are only those with a roster row.
   const unnamed = Math.max(live.joined - players.length, 0);
@@ -142,7 +143,9 @@ const MatchDetailScreen = ({ match, initialTab = "overview", onBack }) => {
         <button className="back-btn" onClick={onBack} aria-label="Back">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
-        <div className="match-hero-sport">{live.emoji} {live.sport} · {distanceLabel(userPos, live.lat, live.lng)}</div>
+        <div className="match-hero-sport">
+          {live.emoji} {live.sport}{distance ? ` · ${distance} away` : ""}
+        </div>
         <div className="match-hero-title">{live.title}</div>
         <div style={{ display: "flex", gap: 8, paddingBottom: 8, flexWrap: "wrap", alignItems: "center" }}>
           <StatusBadge status={status} />
